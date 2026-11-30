@@ -1472,6 +1472,16 @@ AS $$
      AND m.status IN ('active', 'suspended') AND o.status = 'active'
 $$;
 
+-- Invitation : à quelle organisation et à quel membre correspond ce jeton (empreinte) ?
+CREATE FUNCTION iam_resolve_invitation(p_token_sha256 bytea)
+RETURNS TABLE (organization_id uuid, member_id uuid, expires_at timestamptz, used_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
+AS $$
+  SELECT i.organization_id, i.member_id, i.expires_at, i.used_at
+    FROM member_invitations i JOIN organizations o ON o.id = i.organization_id
+   WHERE i.token_sha256 = p_token_sha256 AND o.status = 'active'
+$$;
+
 -- Webhook : à quelle organisation appartient ce compte prestataire ?
 CREATE FUNCTION payments_resolve_provider_account(p_public_id text)
 RETURNS TABLE (provider_account_id uuid, organization_id uuid, provider_code text, status text)

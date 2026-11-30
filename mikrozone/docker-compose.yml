@@ -1,0 +1,84 @@
+# Environnement de développement local complet (lot 0).
+#   docker compose up -d postgres redis      # services seuls (développement avec uv)
+#   docker compose up --build                # pile complète
+# Le concentrateur WireGuard (wg-hub) arrive au lot 4. Aucun routeur réel n'est contacté :
+# MZ_ROUTER_GATEWAY=fake et MZ_ROUTER_NETWORK_ENABLED=false.
+name: mikrozone
+
+x-app: &app
+  build:
+    context: ./backend
+  env_file:
+    - path: ./backend/.env
+      required: false
+  environment:
+    MZ_DATABASE_URL: postgresql+asyncpg://mz_app:mz_app@postgres:5432/mikrozone
+    MZ_DATABASE_SYSTEM_URL: postgresql+asyncpg://mz_system:mz_system@postgres:5432/mikrozone
+    MZ_DATABASE_MIGRATOR_URL: postgresql+asyncpg://mz_migrator:mz_migrator@postgres:5432/mikrozone
+    MZ_REDIS_URL: redis://redis:6379/0
+    MZ_ROUTER_GATEWAY: fake
+    MZ_ROUTER_NETWORK_ENABLED: "false"
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      MZ_DB_NAME: mikrozone
+      MZ_DB_MIGRATOR_PASSWORD: mz_migrator
+      MZ_DB_APP_PASSWORD: mz_app
+      MZ_DB_SYSTEM_PASSWORD: mz_system
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/deploy/postgres/10-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - ./backend/deploy/postgres/roles.sql:/docker-entrypoint-initdb.d/roles.sql.inc:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "mikrozone.worker.main", "worker", "-Q", "default",
+              "--concurrency", "2", "--loglevel", "INFO"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      disable: true
+
+  beat:
+    <<: *app
+    command: ["celery", "-A", "mikrozone.worker.main", "beat", "--loglevel", "INFO",
+              "-s", "/tmp/celerybeat-schedule"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      disable: true
+
+volumes:
+  pgdata:

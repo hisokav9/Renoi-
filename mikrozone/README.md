@@ -3,9 +3,14 @@
 SaaS de gestion des Wi-Fi Zones (MikroTik RouterOS Hotspot) : portails captifs locaux, tickets,
 revendeurs, paiements, administration par Telegram. Marché initial : Niger.
 
-## Architecture V2 (proposition en attente de validation)
+## État
 
-Commencer par le rapport : **[docs/v2/00-rapport.md](docs/v2/00-rapport.md)**.
+| Étape | Statut | Document |
+|---|---|---|
+| Architecture V2 | Validée | [docs/v2/00-rapport.md](docs/v2/00-rapport.md) |
+| Lot 0 — Fondations | Livré, en attente de validation | [docs/v2/lots/lot-0.md](docs/v2/lots/lot-0.md) |
+
+## Architecture V2
 
 | Document | Contenu |
 |---|---|
@@ -27,3 +32,20 @@ charge le schéma, exécute les 46 contrôles puis supprime l'instance.
 ```bash
 mikrozone/docs/v2/schema/tests/run_schema_checks.sh
 ```
+
+## Backend (lot 0)
+
+Code : [`backend/`](backend). Prérequis : Python 3.12+, [uv](https://docs.astral.sh/uv/),
+PostgreSQL 16 et Redis (ou Docker).
+
+```bash
+cd mikrozone/backend
+uv sync
+scripts/test-services.sh start && source .test-services.env   # services jetables sans Docker
+uv run pytest
+uv run ruff check src tests migrations && uv run mypy && uv run lint-imports
+scripts/test-services.sh stop
+```
+
+Pile complète avec Docker : `docker compose up --build` depuis `mikrozone/`. Aucun routeur réel
+n'est contacté : faux routeur par défaut, et `MZ_ROUTER_NETWORK_ENABLED=false`.

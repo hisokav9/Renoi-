@@ -46,6 +46,12 @@ base obtenue par `alembic upgrade head` est comparée à ce schéma.
 | M16 | 9 | Paiements : `payment_provider_accounts`, `payment_intents`, `payment_events`, `webhook_receipts`, `refunds`, `reconciliation_*` ; clés vers les paiements ajoutées à `topup_requests` et `sales` ; fonction `payments_resolve_provider_account` | Expansion | Oui |
 | M17 | 10 | Abonnements : `saas_plans` (offres initiales), `subscriptions`, `subscription_invoices`, `usage_counters` ; organisations existantes → abonnement « fondateur » sans échéance ; clé `payment_intents.subscription_invoice_id` | Expansion + données | Oui |
 
+### Réalisé
+
+| Lot | Révisions appliquées | Écart |
+|---|---|---|
+| 0 | `0001_socle` (M01), `0002_acces` (M02 + M03), `0003_reseau` (M04) | M00 sans objet : aucun schéma existant dans ce dépôt, les tables sont créées sous leur forme V2. `hotspots.checkout_public_id` créé dès M04. Fonction `iam_resolve_invitation` ajoutée. Voir [lots/lot-0.md](lots/lot-0.md) |
+
 ## 3. Points d'attention sur les tables existantes
 
 | Table | Risque | Traitement |
