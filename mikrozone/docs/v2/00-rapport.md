@@ -166,6 +166,10 @@ des soldes).
 Chaque lot est livrable et testable seul ; le suivant ne démarre qu'après validation du
 précédent.
 
+> **Ordre révisé (décision du client, 30 novembre 2026)** : le bot Telegram passe juste après
+> le lot 1 et devient le lot 2 ; les tickets, ventes et commissions deviennent le lot 3. Les
+> lots 0 et 1 sont livrés : [lots/lot-0.md](lots/lot-0.md), [lots/lot-1.md](lots/lot-1.md).
+
 | Lot | Contenu | Critère de sortie |
 |---|---|---|
 | **0 — Fondations** | Accès au code et audit réel ; mise à jour des hypothèses ; révisions M00–M04 ; contexte tenant et RLS ; permissions ; confirmations ; audit ; coffre de secrets ; outbox ; faux routeur ; CI (ruff, mypy, import-linter) | Code existant inchangé fonctionnellement ; tests d'accès croisé verts ; secrets des routeurs chiffrés |

@@ -48,7 +48,7 @@ async def test_every_tenant_table_has_forced_rls_and_a_policy(db: Database) -> N
         ).all()
     unprotected = {r.relname for r in rows if not (r.forced and r.policy)}
     assert unprotected == PLATFORM_TABLES
-    assert len(rows) == 16
+    assert len(rows) == len(Base.metadata.tables) + 1  # + alembic_version
 
 
 async def test_application_role_privileges(db: Database) -> None:

@@ -71,3 +71,11 @@ class RouterNotApprovedError(AppError):
     status_code = 409
     code = "router_not_approved"
     title = "Connexion au routeur non validée"
+
+
+class InsufficientFundsError(AppError):
+    """Solde (crédit autorisé compris) insuffisant pour l'opération."""
+
+    status_code = 409
+    code = "wallet.insufficient_funds"
+    title = "Solde insuffisant"

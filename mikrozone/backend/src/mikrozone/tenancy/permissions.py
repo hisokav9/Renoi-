@@ -91,6 +91,8 @@ GRANTABLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.COMMISSIONS_MANAGE,
             P.PAYMENTS_REFUND,
             P.PORTAL_PUBLISH,
+            # Permet une seconde validation des ajustements, sinon réservés au seul propriétaire.
+            P.LEDGER_ADJUST,
         }
     ),
     Role.SELLER: frozenset({P.VOUCHERS_READ_ANY}),

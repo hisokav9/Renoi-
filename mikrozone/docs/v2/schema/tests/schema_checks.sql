@@ -64,11 +64,8 @@ INSERT INTO ledger_accounts (id, organization_id, kind, owner_type, owner_id, cu
    NULL, NULL, 'XOF', 'debit'),
   ('a0000000-0000-0000-0000-000000000014', 'a0000000-0000-0000-0000-000000000000', 'sales_revenue',
    NULL, NULL, 'XOF', 'credit');
-INSERT INTO ledger_account_balances (account_id, organization_id, floor_minor) VALUES
-  ('a0000000-0000-0000-0000-000000000011', 'a0000000-0000-0000-0000-000000000000', 0),
-  ('a0000000-0000-0000-0000-000000000012', 'a0000000-0000-0000-0000-000000000000', 0),
-  ('a0000000-0000-0000-0000-000000000013', 'a0000000-0000-0000-0000-000000000000', NULL),
-  ('a0000000-0000-0000-0000-000000000014', 'a0000000-0000-0000-0000-000000000000', NULL);
+-- Les soldes sont créés par la base (déclencheur ledger_open_balance) : plancher 0 pour
+-- le portefeuille et la réserve, aucun plancher pour les comptes techniques.
 
 \echo '== Grand livre'
 -- Rechargement manuel validé : 1 000 XOF (débit encaissements, crédit portefeuille).

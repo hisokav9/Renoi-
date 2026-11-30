@@ -159,17 +159,25 @@ de toutes les décisions : **proposée** (en attente de validation).
 
 ---
 
-## Décisions à prendre (métier)
+## Décisions métier
+
+### Tranchées par le client (30 novembre 2026)
+
+| # | Question | Décision | Mise en œuvre |
+|---|---|---|---|
+| Q2 | Vente à crédit autorisée ? | **Oui (« prêt »)** | Ligne de crédit par revendeur, plafond 0 par défaut, fixé par le gestionnaire ; le portefeuille peut descendre jusqu'à −plafond ; un rechargement rembourse la dette (lot 1) |
+| Q3 | Commissions créditées en solde utilisable ou versées ? | **Ajoutées au solde**, pour acheter d'autres tickets | Paramètre d'organisation `commission_settlement = wallet` (appliqué au lot 2) |
+| Q5 | Seuils de double validation | **Laissé à l'équipe** : 50 000 FCFA, modifiable par organisation | Au-delà du seuil, une seconde personne habilitée valide ; s'il n'y en a pas, l'opération reste confirmée, motivée et tracée (`approval.waived`) (lot 1) |
+| Q10 | Identifiants en UUID ou en entiers | **Sans objet** : pas de code existant | UUID v7 (lot 0) |
+| — | Ordre des lots | **Bot Telegram juste après le lot 1** | Le bot devient le lot 2 (voir [00-rapport.md §10](00-rapport.md#10-prochaines-étapes)) |
+
+### Encore ouvertes
 
 | # | Question | Proposition par défaut | Impact technique |
 |---|---|---|---|
 | Q1 | Commission sur vente confirmée ou sur activation ? | Vente confirmée (plus simple à contrôler) ; activation disponible par règle | Événement déclencheur des règles |
-| Q2 | Vente à crédit (dépôt-vente) autorisée ? | Non au lancement ; prépayé seulement | Active `reseller_receivable` et les reversements |
-| Q3 | Les commissions d'un revendeur prépayé sont-elles créditées en solde utilisable ou à verser ? | Solde utilisable | Compte crédité lors de l'acquisition |
-| Q4 | Un même compte Telegram peut-il être revendeur dans deux organisations ? | Oui, avec choix de l'organisation active | Middleware `/org` |
-| Q5 | Seuils de double validation (ajustement, remboursement, rechargement) | 50 000 XOF | Paramètres d'organisation |
+| Q4 | Un même compte Telegram peut-il être revendeur dans deux organisations ? | Oui, avec choix de l'organisation active | Middleware `/org` (déjà possible côté données, lot 0) |
 | Q6 | Durées de conservation des données de session (MAC, IP) | 6 mois, sous réserve d'avis juridique | Purge planifiée |
 | Q7 | Modèle de routeur et version RouterOS du pilote | — | WireGuard, scripts, taille de paquet |
 | Q8 | Prestataires Mobile Money accessibles à l'organisation pilote | — | Premier adaptateur réel |
 | Q9 | Taille maximale des modèles de portail | Fixée par modèle de routeur après mesure | Validateur |
-| Q10 | Identifiants actuels en UUID ou en entiers (H2 de l'audit) | Conserver l'existant | Révision M00–M02 |

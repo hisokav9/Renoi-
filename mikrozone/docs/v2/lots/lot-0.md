@@ -1,6 +1,6 @@
 # Lot 0 — Fondations : rapport de livraison
 
-Date : 30 novembre 2026 · Statut : **livré, en attente de validation** · Code :
+Date : 30 novembre 2026 · Statut : **livré** · Code :
 `mikrozone/backend/`
 
 ## 1. Résumé

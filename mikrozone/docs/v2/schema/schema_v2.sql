@@ -500,6 +500,9 @@ CREATE INDEX ix_ledger_transactions_reference ON ledger_transactions (organizati
 -- Une écriture ne peut être annulée qu'une seule fois.
 CREATE UNIQUE INDEX uq_ledger_transactions_single_reversal ON ledger_transactions (reverses_transaction_id)
   WHERE reverses_transaction_id IS NOT NULL;
+-- Une double validation ne couvre qu'une seule transaction.
+CREATE UNIQUE INDEX uq_ledger_transactions_approval ON ledger_transactions (approval_request_id)
+  WHERE approval_request_id IS NOT NULL;
 
 CREATE TABLE ledger_entries (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -545,7 +548,10 @@ CREATE CONSTRAINT TRIGGER trg_ledger_transactions_balanced AFTER INSERT ON ledge
 -- opérations concurrentes sur un même compte ; le CHECK floor_minor refuse tout découvert, même
 -- si deux achats arrivent en même temps. L'application insère les écritures dans l'ordre des
 -- account_id pour éviter les interblocages.
-CREATE FUNCTION ledger_apply_entry() RETURNS trigger LANGUAGE plpgsql AS $$
+-- SECURITY DEFINER : l'application n'a aucun droit sur balance_minor (lot 1) ; seule cette
+-- fonction, déclenchée par une écriture validée, le modifie.
+CREATE FUNCTION ledger_apply_entry() RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   side text; acct_status text;
 BEGIN
@@ -566,6 +572,20 @@ BEGIN
 END $$;
 CREATE TRIGGER trg_ledger_entries_apply AFTER INSERT ON ledger_entries
   FOR EACH ROW EXECUTE FUNCTION ledger_apply_entry();
+
+-- Chaque compte reçoit son solde à la création (plancher 0 pour les comptes revendeur) ;
+-- l'application ne peut ni créer ni modifier un solde, seulement son plancher (lot 1).
+CREATE FUNCTION ledger_open_balance() RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO ledger_account_balances (account_id, organization_id, balance_minor, floor_minor)
+  VALUES (NEW.id, NEW.organization_id, 0,
+          CASE WHEN NEW.kind IN ('reseller_wallet', 'reseller_reserved', 'commission_payable')
+               THEN 0 ELSE NULL END);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER trg_ledger_accounts_open_balance AFTER INSERT ON ledger_accounts
+  FOR EACH ROW EXECUTE FUNCTION ledger_open_balance();
 
 CREATE TRIGGER trg_ledger_entries_append_only BEFORE UPDATE OR DELETE ON ledger_entries
   FOR EACH ROW EXECUTE FUNCTION mz_forbid_mutation();

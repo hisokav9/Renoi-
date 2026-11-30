@@ -8,7 +8,9 @@ revendeurs, paiements, administration par Telegram. Marché initial : Niger.
 | Étape | Statut | Document |
 |---|---|---|
 | Architecture V2 | Validée | [docs/v2/00-rapport.md](docs/v2/00-rapport.md) |
-| Lot 0 — Fondations | Livré, en attente de validation | [docs/v2/lots/lot-0.md](docs/v2/lots/lot-0.md) |
+| Lot 0 — Fondations | Livré | [docs/v2/lots/lot-0.md](docs/v2/lots/lot-0.md) |
+| Lot 1 — Grand livre et revendeurs | Livré, en attente de validation | [docs/v2/lots/lot-1.md](docs/v2/lots/lot-1.md) |
+| Lot 2 — Bot Telegram | Prochain (avancé à la demande du client) | — |
 
 ## Architecture V2
 
@@ -33,7 +35,7 @@ charge le schéma, exécute les 46 contrôles puis supprime l'instance.
 mikrozone/docs/v2/schema/tests/run_schema_checks.sh
 ```
 
-## Backend (lot 0)
+## Backend
 
 Code : [`backend/`](backend). Prérequis : Python 3.12+, [uv](https://docs.astral.sh/uv/),
 PostgreSQL 16 et Redis (ou Docker).

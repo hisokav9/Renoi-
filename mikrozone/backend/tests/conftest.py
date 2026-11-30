@@ -165,3 +165,56 @@ async def add_member(
     telegram_id = new_telegram_id()
     await organizations.accept_invitation(db, invitation.token, telegram_id, request_id="test")
     return invitation.member_id, telegram_id
+
+
+@dataclass(frozen=True)
+class ResellerFixture:
+    id: uuid.UUID
+    member_id: uuid.UUID
+    telegram_id: int
+    code: str
+
+
+async def add_reseller(
+    db: Database, org: Org, *, by: ActorContext | None = None, name: str = "Boutique"
+) -> ResellerFixture:
+    """Revendeur complet : créé, invité, rattaché à Telegram puis activé (comme en vrai)."""
+    from mikrozone.modules.resellers import service as resellers  # noqa: PLC0415
+
+    creator = by or await org.owner(db)
+    async with db.tenant(org.id) as session:
+        created = await resellers.create_reseller(session, creator, display_name=name)
+    telegram_id = new_telegram_id()
+    await organizations.accept_invitation(
+        db, created.invitation.token, telegram_id, request_id="test"
+    )
+    async with db.tenant(org.id) as session:
+        system = ActorContext.system(org.id, task="test", request_id="test")
+        await resellers.activate_for_member(session, system, created.reseller.member_id)
+    return ResellerFixture(
+        created.reseller.id, created.reseller.member_id, telegram_id, created.reseller.code
+    )
+
+
+async def credit(db: Database, org: Org, reseller_id: uuid.UUID, amount_minor: int) -> None:
+    """Rechargement manuel validé par le propriétaire (déclaration, récapitulatif, confirmation)."""
+    from mikrozone.modules.resellers import service as resellers  # noqa: PLC0415
+
+    owner = await org.owner(db)
+    async with db.tenant(org.id) as session:
+        topup = await resellers.declare_topup(
+            session,
+            owner,
+            reseller_id,
+            amount_minor=amount_minor,
+            method="manual_cash",
+            external_reference=f"RECU-{secrets.token_hex(4)}",
+            idempotency_key=f"test-{secrets.token_hex(6)}",
+        )
+        confirmation = await resellers.preview_topup(
+            session, owner, topup.id, resellers.ResellerAction.TOPUP_APPROVE
+        )
+        outcome = await resellers.approve_topup(
+            session, owner, topup.id, confirmation_id=confirmation.id
+        )
+    assert outcome.status == "approved"

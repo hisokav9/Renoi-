@@ -51,6 +51,7 @@ base obtenue par `alembic upgrade head` est comparée à ce schéma.
 | Lot | Révisions appliquées | Écart |
 |---|---|---|
 | 0 | `0001_socle` (M01), `0002_acces` (M02 + M03), `0003_reseau` (M04) | M00 sans objet : aucun schéma existant dans ce dépôt, les tables sont créées sous leur forme V2. `hotspots.checkout_public_id` créé dès M04. Fonction `iam_resolve_invitation` ajoutée. Voir [lots/lot-0.md](lots/lot-0.md) |
+| 1 | `0004_grand_livre` (M05), `0005_revendeurs` (M06) | Soldes encore mieux protégés que dans le schéma de référence initial : créés par la base (`ledger_open_balance`), modifiés seulement par le déclencheur `SECURITY DEFINER` ; l'application ne peut changer que le plancher (ligne de crédit). Index unique : une double validation ne couvre qu'une transaction. Schéma de référence mis à jour. Voir [lots/lot-1.md](lots/lot-1.md) |
 
 ## 3. Points d'attention sur les tables existantes
 

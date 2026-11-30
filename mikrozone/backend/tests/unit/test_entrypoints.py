@@ -28,4 +28,6 @@ def test_entrypoint_loads_every_referenced_table(module: str) -> None:
         [sys.executable, "-c", CHECK, module], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr[-2000:]
-    assert int(result.stdout.strip().splitlines()[-1]) == 15
+    from mikrozone.models import Base  # noqa: PLC0415 - comparaison avec toutes les tables
+
+    assert int(result.stdout.strip().splitlines()[-1]) == len(Base.metadata.tables)

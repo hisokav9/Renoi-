@@ -43,6 +43,8 @@ from mikrozone.tenancy.permissions import can_grant, effective_permissions, outr
 
 MemberStatus = Literal["active", "suspended", "removed"]
 
+_PERMISSIONS = frozenset(p.value for p in Permission)
+
 _ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "invited": {"removed"},
     "active": {"suspended", "removed"},
@@ -200,7 +202,7 @@ async def actor_for_telegram(
                 select(MemberPermission.permission).where(MemberPermission.member_id == member.id)
             )
         ).scalars()
-        if p in Permission._value2member_map_
+        if p in _PERMISSIONS
     )
     scopes = frozenset(
         (
@@ -228,16 +230,15 @@ async def actor_for_telegram(
 # ------------------------------------------------------------------------------ invitations
 
 
-async def invite_member(
+async def _invite(
     session: AsyncSession,
     ctx: ActorContext,
     *,
     display_name: str,
     role: Role,
     ttl: timedelta,
-    now: datetime | None = None,
+    now: datetime | None,
 ) -> Invitation:
-    ctx.require(Permission.MEMBERS_MANAGE)
     actor_id, actor_role = _acting_member(ctx)
     if role is Role.OWNER:
         raise ForbiddenError("Le propriétaire ne s'invite pas : utilisez le transfert de propriété")
@@ -268,6 +269,58 @@ async def invite_member(
         session, ctx.organization_id, "member.invited", ("member", member.id), {"role": role.value}
     )
     return Invitation(member_id=member.id, token=token, expires_at=expires_at)
+
+
+async def invite_member(
+    session: AsyncSession,
+    ctx: ActorContext,
+    *,
+    display_name: str,
+    role: Role,
+    ttl: timedelta,
+    now: datetime | None = None,
+) -> Invitation:
+    ctx.require(Permission.MEMBERS_MANAGE)
+    return await _invite(session, ctx, display_name=display_name, role=role, ttl=ttl, now=now)
+
+
+async def invite_reseller_member(
+    session: AsyncSession,
+    ctx: ActorContext,
+    *,
+    display_name: str,
+    ttl: timedelta,
+    now: datetime | None = None,
+) -> Invitation:
+    """Invitation d'un revendeur : ouverte à qui gère les revendeurs, pas forcément les membres."""
+    ctx.require(Permission.RESELLERS_MANAGE)
+    return await _invite(
+        session, ctx, display_name=display_name, role=Role.RESELLER, ttl=ttl, now=now
+    )
+
+
+async def eligible_approvers(
+    session: AsyncSession, ctx: ActorContext, permission: Permission
+) -> list[uuid.UUID]:
+    """Membres actifs, autres que l'acteur, qui détiennent la permission (rôle ou accord)."""
+    members = (
+        await ctx.bind(session).execute(
+            select(Member.id, Member.role).where(Member.status == "active")
+        )
+    ).all()
+    grants: dict[uuid.UUID, set[str]] = {}
+    for member_id, value in (
+        await session.execute(select(MemberPermission.member_id, MemberPermission.permission))
+    ).all():
+        grants.setdefault(member_id, set()).add(value)
+    eligible = []
+    for member_id, role in members:
+        if member_id == ctx.member_id:
+            continue
+        granted = frozenset(Permission(p) for p in grants.get(member_id, ()) if p in _PERMISSIONS)
+        if permission in effective_permissions(Role(role), granted):
+            eligible.append(member_id)
+    return eligible
 
 
 async def accept_invitation(

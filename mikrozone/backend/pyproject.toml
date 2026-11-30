@@ -99,7 +99,8 @@ name = "Couches de MikroZone"
 type = "layers"
 layers = [
     "mikrozone.api | mikrozone.worker",
-    "mikrozone.modules.network",
+    "mikrozone.modules.resellers",
+    "mikrozone.modules.network | mikrozone.modules.ledger",
     "mikrozone.modules.organizations | mikrozone.mikrotik",
     "mikrozone.modules.audit",
     "mikrozone.tenancy",

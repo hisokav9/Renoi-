@@ -7,7 +7,9 @@ base). Le validateur doit détenir la permission propre à l'action.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +18,8 @@ from mikrozone.core.errors import ApprovalError, ForbiddenError
 from mikrozone.infra.outbox import add_event
 from mikrozone.modules.audit import service as audit
 from mikrozone.modules.organizations.models import ApprovalRequest
+from mikrozone.modules.organizations.org_settings import organization_settings
+from mikrozone.modules.organizations.service import eligible_approvers
 from mikrozone.tenancy import ActorContext, Permission
 
 # Actions soumises à double validation et permission exigée du validateur. La liste s'étend
@@ -25,6 +29,7 @@ APPROVAL_PERMISSIONS: dict[str, Permission] = {
     "resellers.topup": Permission.RESELLERS_TOPUP_APPROVE,
     "payments.refund": Permission.PAYMENTS_REFUND,
     "portal.publish": Permission.PORTAL_PUBLISH,
+    "resellers.credit_limit": Permission.RESELLERS_MANAGE,
 }
 
 
@@ -119,3 +124,80 @@ async def decide_approval(
         {"action": request.action, "status": request.status},
     )
     return request
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalOutcome:
+    """Résultat du contrôle de double validation pour une opération donnée.
+
+    * ``not_required`` : montant sous le seuil de l'organisation ;
+    * ``waived`` : aucune autre personne habilitée (organisation à un seul validateur) ;
+      l'opération reste confirmée, motivée et tracée dans l'audit ;
+    * ``pending`` : une demande a été créée, l'opération attend la seconde personne ;
+    * ``approved`` : la demande fournie est validée et correspond exactement à l'opération.
+    """
+
+    status: Literal["not_required", "waived", "pending", "approved"]
+    approval_request_id: uuid.UUID | None = None
+
+    @property
+    def may_proceed(self) -> bool:
+        return self.status != "pending"
+
+
+async def ensure_double_validation(
+    session: AsyncSession,
+    ctx: ActorContext,
+    *,
+    action: str,
+    subject_type: str,
+    subject_id: uuid.UUID,
+    amount_minor: int,
+    reason: str,
+    approval_request_id: uuid.UUID | None = None,
+) -> ApprovalOutcome:
+    """À appeler avant d'exécuter une opération soumise au seuil. Ne lève pas d'erreur quand une
+    demande est créée : la transaction doit être validée pour que la demande soit enregistrée."""
+    settings = await organization_settings(session, ctx)
+    if abs(amount_minor) < settings.approval_threshold_minor:
+        return ApprovalOutcome("not_required")
+    if approval_request_id is not None:
+        request = (
+            await ctx.bind(session).execute(
+                select(ApprovalRequest)
+                .where(ApprovalRequest.id == approval_request_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if request is None or request.status != "approved":
+            raise ApprovalError("Validation introuvable ou non accordée")
+        if (request.action, request.subject_type, request.subject_id, request.amount_minor) != (
+            action,
+            subject_type,
+            subject_id,
+            amount_minor,
+        ):
+            raise ApprovalError("La validation porte sur une autre opération")
+        return ApprovalOutcome("approved", request.id)
+    if not await eligible_approvers(session, ctx, APPROVAL_PERMISSIONS[action]):
+        audit.record(
+            session,
+            ctx,
+            "approval.waived",
+            subject_type,
+            subject_id,
+            action=action,
+            amount_minor=amount_minor,
+            reason="aucune autre personne habilitée",
+        )
+        return ApprovalOutcome("waived")
+    request = await request_approval(
+        session,
+        ctx,
+        action=action,
+        subject_type=subject_type,
+        subject_id=subject_id,
+        amount_minor=amount_minor,
+        reason=reason,
+    )
+    return ApprovalOutcome("pending", request.id)
