@@ -1,0 +1,149 @@
+[project]
+name = "mikrozone"
+version = "0.1.0"
+description = "MikroZone AI — SaaS de gestion des Wi-Fi Zones MikroTik (monolithe modulaire FastAPI)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.14",
+    "redis>=5.2",
+    "celery[redis]>=5.4",
+    "structlog>=24.4",
+    "cryptography>=44",
+    "aiogram>=3.15",
+    "httpx>=0.28",
+    "reportlab>=4.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "import-linter>=2.1",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mikrozone"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PL", "C4", "PT"]
+ignore = [
+    "PLR0913",  # services avec plusieurs dépendances injectées
+    "PLR2004",  # constantes dans les limites et les tests
+    "RUF001", "RUF002", "RUF003",  # textes en français (apostrophes typographiques)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S311", "PLR2004", "PLR0917"]
+# L'unité de travail entière doit être dans pytest.raises : l'erreur peut survenir à la
+# validation de la transaction, en sortie du bloc « async with db.tenant(...) ».
+"tests/integration/**" = ["S101", "S105", "S106", "S311", "PLR2004", "PLR0917", "PT012"]
+"migrations/**" = ["E501"]
+# Paramètre « timeout » imposé par l'interface BaseSession d'Aiogram.
+"src/mikrozone/bot/session.py" = ["ASYNC109"]
+"tests/integration/test_bot.py" = ["ASYNC109"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+packages = ["mikrozone"]
+
+[[tool.mypy.overrides]]
+module = ["celery.*", "kombu.*", "reportlab.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["mikrozone.worker.*"]
+disallow_untyped_decorators = false
+disallow_untyped_calls = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["integration: nécessite PostgreSQL et Redis (voir scripts/test-services.sh)"]
+
+[tool.coverage.run]
+source = ["mikrozone"]
+branch = true
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+# --- Règles de dépendance entre modules (docs/v2/02-architecture.md §4) -------------------------
+# Une couche ne peut importer que les couches situées sous elle ; « | » sépare des voisins qui
+# ne doivent pas s'importer entre eux.
+[tool.importlinter]
+root_package = "mikrozone"
+
+[[tool.importlinter.contracts]]
+name = "Couches de MikroZone"
+type = "layers"
+layers = [
+    "mikrozone.api | mikrozone.worker",
+    "mikrozone.bot",
+    "mikrozone.modules.sales",
+    "mikrozone.modules.vouchers",
+    "mikrozone.modules.resellers | mikrozone.modules.hotspot",
+    "mikrozone.modules.network | mikrozone.modules.ledger",
+    "mikrozone.modules.organizations | mikrozone.mikrotik",
+    "mikrozone.modules.audit",
+    "mikrozone.tenancy",
+    "mikrozone.infra",
+    "mikrozone.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Le socle ne dépend d'aucun module métier ni d'aucun adaptateur d'entrée"
+type = "forbidden"
+source_modules = ["mikrozone.core", "mikrozone.infra", "mikrozone.tenancy"]
+forbidden_modules = ["mikrozone.modules", "mikrozone.api", "mikrozone.worker", "mikrozone.mikrotik"]
+
+[[tool.importlinter.contracts]]
+name = "Le bot n'accède aux données que par les services (jamais par les modèles)"
+type = "forbidden"
+# Les services importent leurs modèles : seule une importation directe par le bot est interdite.
+allow_indirect_imports = true
+source_modules = ["mikrozone.bot"]
+forbidden_modules = [
+    "mikrozone.modules.ledger.models",
+    "mikrozone.modules.resellers.models",
+    "mikrozone.modules.organizations.models",
+    "mikrozone.modules.network.models",
+    "mikrozone.modules.audit.models",
+    "mikrozone.modules.hotspot.models",
+    "mikrozone.modules.vouchers.models",
+    "mikrozone.modules.sales.models",
+]
+
+[[tool.importlinter.contracts]]
+name = "La passerelle RouterOS ne connaît pas les modules métier"
+type = "forbidden"
+source_modules = ["mikrozone.mikrotik"]
+forbidden_modules = ["mikrozone.modules", "mikrozone.api", "mikrozone.worker"]
+
+[project.scripts]
+mikrozone = "mikrozone.cli:main"
