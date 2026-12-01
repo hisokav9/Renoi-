@@ -9,8 +9,9 @@ revendeurs, paiements, administration par Telegram. Marché initial : Niger.
 |---|---|---|
 | Architecture V2 | Validée | [docs/v2/00-rapport.md](docs/v2/00-rapport.md) |
 | Lot 0 — Fondations | Livré | [docs/v2/lots/lot-0.md](docs/v2/lots/lot-0.md) |
-| Lot 1 — Grand livre et revendeurs | Livré, en attente de validation | [docs/v2/lots/lot-1.md](docs/v2/lots/lot-1.md) |
-| Lot 2 — Bot Telegram | Prochain (avancé à la demande du client) | — |
+| Lot 1 — Grand livre et revendeurs | Livré | [docs/v2/lots/lot-1.md](docs/v2/lots/lot-1.md) |
+| Lot 2 — Bot Telegram (@Mikrozonebot) | Livré, en démonstration | [docs/v2/lots/lot-2.md](docs/v2/lots/lot-2.md) |
+| Lot 3 — Tickets, ventes, commissions | Prochain | — |
 
 ## Architecture V2
 
@@ -51,3 +52,16 @@ scripts/test-services.sh stop
 
 Pile complète avec Docker : `docker compose up --build` depuis `mikrozone/`. Aucun routeur réel
 n'est contacté : faux routeur par défaut, et `MZ_ROUTER_NETWORK_ENABLED=false`.
+
+### Bot Telegram
+
+```bash
+# Développement ou petit serveur sans HTTPS (le jeton vient du gestionnaire de secrets) :
+MZ_TELEGRAM_BOT_TOKEN=… uv run mikrozone bot-polling
+# Production : webhook HTTPS protégé par un secret.
+MZ_PUBLIC_BASE_URL=https://… MZ_TELEGRAM_WEBHOOK_SECRET=… uv run mikrozone bot-set-webhook
+# Nouvelle organisation : lien de prise de possession pour le propriétaire.
+uv run mikrozone bootstrap-org --name "Ma Wi-Fi Zone" --slug ma-zone --owner-name "Propriétaire"
+```
+
+Après un redémarrage de la machine de développement : `scripts/test-services.sh resume`.
