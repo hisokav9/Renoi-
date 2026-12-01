@@ -2,6 +2,7 @@
 # PostgreSQL 16 et Redis jetables pour les tests d'intégration, sans Docker.
 #   scripts/test-services.sh start   → démarre, crée rôles et base, écrit .test-services.env
 #   source .test-services.env && uv run pytest
+#   scripts/test-services.sh resume  → relance après un redémarrage de la machine
 #   scripts/test-services.sh stop    → arrête et supprime tout
 # Prérequis : binaires PostgreSQL 16 (initdb, pg_ctl, psql) et redis-server.
 set -euo pipefail
@@ -44,6 +45,17 @@ EOV
   echo "PostgreSQL :$PG_PORT et Redis :$REDIS_PORT démarrés. Variables : source $ENV_FILE"
 }
 
+resume() {  # après un redémarrage de la machine : relance sur les données existantes
+  if [ ! -f "$ENV_FILE" ]; then echo "Rien à reprendre : utilisez start."; exit 1; fi
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  as_pg "$PGBIN/pg_ctl" -D "$MZ_TEST_WORKDIR/data" -l "$MZ_TEST_WORKDIR/postgres.log" -w \
+    -o "-p $PG_PORT -k $MZ_TEST_WORKDIR -c listen_addresses=127.0.0.1" start >/dev/null
+  redis-server --port "$REDIS_PORT" --bind 127.0.0.1 --save '' --appendonly no \
+    --daemonize yes --pidfile "$MZ_TEST_WORKDIR/redis.pid" --logfile "$MZ_TEST_WORKDIR/redis.log"
+  echo "Repris : PostgreSQL :$PG_PORT et Redis :$REDIS_PORT."
+}
+
 stop() {
   if [ ! -f "$ENV_FILE" ]; then echo "Rien à arrêter."; exit 0; fi
   # shellcheck disable=SC1090
@@ -56,6 +68,7 @@ stop() {
 
 case "${1:-}" in
   start) start ;;
+  resume) resume ;;
   stop) stop ;;
-  *) echo "Usage : $0 start|stop" >&2; exit 2 ;;
+  *) echo "Usage : $0 start|resume|stop" >&2; exit 2 ;;
 esac

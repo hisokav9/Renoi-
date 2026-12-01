@@ -9,6 +9,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from mikrozone.bot.notifications import LogNotifier
 from mikrozone.core.errors import (
     ConfirmationError,
     ConflictError,
@@ -83,8 +84,8 @@ async def test_reseller_is_pending_until_telegram_link_then_active(
         pass
     for event in sink.events:
         if event.topic == "member.joined" and event.organization_id == org_a.id:
-            await dispatch.handle(db, event)
-            await dispatch.handle(db, event)  # livré deux fois : sans effet de plus
+            await dispatch.handle(db, LogNotifier(), event)
+            await dispatch.handle(db, LogNotifier(), event)  # livré deux fois : sans effet de plus
     assert (await _wallet(db, org_a, first.reseller.id)).status == "active"
     assert (await _wallet(db, org_a, second.reseller.id)).status == "pending"
 

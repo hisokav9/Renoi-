@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from mikrozone.bot.notifications import Notifier
 from mikrozone.infra.db import Database
 from mikrozone.infra.outbox import Event
 from mikrozone.modules.resellers import service as resellers
 from mikrozone.tenancy import ActorContext
 
 
-async def activate_reseller_on_join(db: Database, event: Event) -> None:
+async def activate_reseller_on_join(db: Database, notifier: Notifier, event: Event) -> None:
     """Un revendeur invité devient actif dès que son compte Telegram est rattaché."""
     if event.organization_id is None:
         return

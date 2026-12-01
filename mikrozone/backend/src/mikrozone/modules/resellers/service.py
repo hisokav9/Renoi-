@@ -535,7 +535,7 @@ async def declare_topup(
         ctx.organization_id,
         "reseller.topup_declared",
         ("topup_request", topup.id),
-        {"amount_minor": amount_minor},
+        {"amount_minor": amount_minor, "requested_by": str(ctx.member_id)},
     )
     return topup
 
@@ -872,3 +872,134 @@ async def release(
     reference: tuple[str, uuid.UUID],
 ) -> PostResult:
     return await _settle(session, ctx, reseller_id, reference, "release")
+
+
+# ------------------------------------------------------------- lectures (bot, rapports)
+
+
+@dataclass(frozen=True, slots=True)
+class ResellerSummary:
+    id: uuid.UUID
+    code: str
+    display_name: str
+    status: str
+    balance_minor: int
+    credit_limit_minor: int
+
+
+@dataclass(frozen=True, slots=True)
+class TopupView:
+    id: uuid.UUID
+    reseller_id: uuid.UUID
+    reseller_code: str
+    reseller_name: str
+    amount_minor: int
+    method: str
+    external_reference: str | None
+    status: str
+    requested_by: uuid.UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ResellerContact:
+    id: uuid.UUID
+    member_id: uuid.UUID
+    code: str
+    display_name: str
+    status: str
+    telegram_user_id: int | None
+    created_by: uuid.UUID
+
+
+async def list_resellers(session: AsyncSession, ctx: ActorContext) -> list[ResellerSummary]:
+    if not (ctx.has(Permission.RESELLERS_MANAGE) or ctx.has(Permission.RESELLERS_WALLET_READ_ANY)):
+        raise ForbiddenError()
+    rows = (await ctx.bind(session).execute(select(Reseller).order_by(Reseller.code))).scalars()
+    result = []
+    for reseller in rows:
+        wallet_id, _ = await _accounts(session, ctx, reseller)
+        balance = (await ledger.balances(session, ctx, [wallet_id]))[wallet_id].balance_minor
+        result.append(
+            ResellerSummary(
+                reseller.id,
+                reseller.code,
+                reseller.display_name,
+                reseller.status,
+                balance,
+                reseller.credit_limit_minor,
+            )
+        )
+    return result
+
+
+async def reseller_for_member(session: AsyncSession, ctx: ActorContext) -> Reseller | None:
+    if ctx.member_id is None:
+        return None
+    return (
+        await ctx.bind(session).execute(select(Reseller).where(Reseller.member_id == ctx.member_id))
+    ).scalar_one_or_none()
+
+
+async def reseller_contact(
+    session: AsyncSession, ctx: ActorContext, reseller_id: uuid.UUID
+) -> ResellerContact:
+    """Coordonnées pour une notification (tâche système ou gestionnaire)."""
+    reseller = await _reseller(ctx.bind(session), reseller_id)
+    _require_view(ctx, reseller)
+    member = (
+        await session.execute(select(Member).where(Member.id == reseller.member_id))
+    ).scalar_one()
+    return ResellerContact(
+        reseller.id,
+        reseller.member_id,
+        reseller.code,
+        reseller.display_name,
+        reseller.status,
+        member.telegram_user_id if member.status == "active" else None,
+        reseller.created_by,
+    )
+
+
+async def _topup_view(session: AsyncSession, topup: TopupRequest) -> TopupView:
+    reseller = await _reseller(session, topup.reseller_id)
+    return TopupView(
+        topup.id,
+        reseller.id,
+        reseller.code,
+        reseller.display_name,
+        topup.amount_minor,
+        topup.method,
+        topup.external_reference,
+        topup.status,
+        topup.requested_by,
+        topup.created_at,
+    )
+
+
+async def get_topup(session: AsyncSession, ctx: ActorContext, topup_id: uuid.UUID) -> TopupView:
+    topup = (
+        await ctx.bind(session).execute(select(TopupRequest).where(TopupRequest.id == topup_id))
+    ).scalar_one_or_none()
+    if topup is None:
+        raise NotFoundError("Rechargement introuvable")
+    reseller = await _reseller(session, topup.reseller_id)
+    if not (
+        ctx.actor_type == "system"
+        or ctx.has(Permission.RESELLERS_TOPUP_APPROVE)
+        or _is_self(ctx, reseller)
+    ):
+        raise NotFoundError("Rechargement introuvable")
+    return await _topup_view(session, topup)
+
+
+async def pending_topups(session: AsyncSession, ctx: ActorContext) -> list[TopupView]:
+    ctx.require(Permission.RESELLERS_TOPUP_APPROVE)
+    rows = (
+        await ctx.bind(session).execute(
+            select(TopupRequest)
+            .where(TopupRequest.status == "pending")
+            .order_by(TopupRequest.created_at)
+        )
+    ).scalars()
+    return [await _topup_view(session, topup) for topup in rows]

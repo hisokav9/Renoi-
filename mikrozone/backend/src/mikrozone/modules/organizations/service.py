@@ -510,3 +510,109 @@ async def set_hotspot_scope(
         member.id,
         hotspots=[str(h) for h in sorted(wanted)],
     )
+
+
+async def bootstrap_organization_with_claim(
+    db: Database,
+    *,
+    name: str,
+    slug: str,
+    owner_display_name: str,
+    ttl: timedelta,
+    request_id: str,
+    now: datetime | None = None,
+) -> tuple[uuid.UUID, Invitation]:
+    """Crée une organisation dont le propriétaire se rattache par un lien Telegram à usage
+    unique (on ne connaît pas encore son identifiant Telegram)."""
+    organization_id, owner_id = uuid7(), uuid7()
+    token = secrets.token_urlsafe(24)
+    expires_at = _now(now) + ttl
+    try:
+        async with db.tenant(organization_id) as session:
+            session.add(Organization(id=organization_id, name=name, slug=slug))
+            await session.flush()
+            session.add(
+                Member(
+                    id=owner_id,
+                    organization_id=organization_id,
+                    display_name=owner_display_name,
+                    role=Role.OWNER.value,
+                    status="invited",
+                )
+            )
+            await session.flush()
+            session.add(
+                MemberInvitation(
+                    organization_id=organization_id,
+                    member_id=owner_id,
+                    token_sha256=_token_digest(token),
+                    expires_at=expires_at,
+                    created_by=owner_id,
+                )
+            )
+            ctx = ActorContext.system(
+                organization_id,
+                task="organizations.bootstrap",
+                request_id=request_id,
+                channel="cli",
+            )
+            audit.record(
+                session,
+                ctx,
+                "organization.create",
+                "organization",
+                organization_id,
+                slug=slug,
+                owner="lien de rattachement",
+            )
+            add_event(
+                session,
+                organization_id,
+                "organization.created",
+                ("organization", organization_id),
+                {"slug": slug},
+            )
+    except IntegrityError as exc:
+        raise ConflictError("Identifiant d'organisation déjà utilisé") from exc
+    return organization_id, Invitation(member_id=owner_id, token=token, expires_at=expires_at)
+
+
+async def telegram_ids_with_permission(
+    session: AsyncSession,
+    ctx: ActorContext,
+    permission: Permission,
+    *,
+    exclude_member_id: uuid.UUID | None = None,
+) -> list[int]:
+    """Comptes Telegram des membres actifs qui détiennent une permission (notifications)."""
+    members = (
+        await ctx.bind(session).execute(
+            select(Member.id, Member.role, Member.telegram_user_id).where(
+                Member.status == "active", Member.telegram_user_id.is_not(None)
+            )
+        )
+    ).all()
+    grants: dict[uuid.UUID, set[str]] = {}
+    for member_id, value in (
+        await session.execute(select(MemberPermission.member_id, MemberPermission.permission))
+    ).all():
+        grants.setdefault(member_id, set()).add(value)
+    result = []
+    for member_id, role, telegram_id in members:
+        if member_id == exclude_member_id or telegram_id is None:
+            continue
+        granted = frozenset(Permission(p) for p in grants.get(member_id, ()) if p in _PERMISSIONS)
+        if permission in effective_permissions(Role(role), granted):
+            result.append(int(telegram_id))
+    return result
+
+
+async def member_telegram_id(
+    session: AsyncSession, ctx: ActorContext, member_id: uuid.UUID
+) -> int | None:
+    value = (
+        await ctx.bind(session).execute(
+            select(Member.telegram_user_id).where(Member.id == member_id, Member.status == "active")
+        )
+    ).scalar_one_or_none()
+    return int(value) if value is not None else None

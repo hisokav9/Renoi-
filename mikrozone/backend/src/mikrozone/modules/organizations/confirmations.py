@@ -104,3 +104,26 @@ async def cancel_confirmation(
     if confirmation.status == "pending":
         confirmation.status = "cancelled"
         confirmation.decided_at = datetime.now(UTC)
+
+
+async def pending_confirmation(
+    session: AsyncSession,
+    ctx: ActorContext,
+    confirmation_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> ActionConfirmation:
+    """Confirmation en attente appartenant à l'acteur (lecture, sans la consommer)."""
+    actor = _actor(ctx)
+    confirmation = (
+        await ctx.bind(session).execute(
+            select(ActionConfirmation).where(ActionConfirmation.id == confirmation_id)
+        )
+    ).scalar_one_or_none()
+    if confirmation is None or confirmation.actor_member_id != actor:
+        raise ConfirmationError("Confirmation introuvable")
+    if confirmation.status != "pending":
+        raise ConfirmationError("Confirmation déjà utilisée ou annulée")
+    if confirmation.expires_at <= (now or datetime.now(UTC)):
+        raise ConfirmationError("Confirmation expirée, recommencez")
+    return confirmation

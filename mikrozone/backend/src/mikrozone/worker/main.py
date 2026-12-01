@@ -64,7 +64,8 @@ def handle_event(event_id: int, topic: str) -> None:
                 payload=row.payload,
                 created_at=row.created_at,
             )
-        await dispatch.handle(runtime.container().db, event)
+        container = runtime.container()
+        await dispatch.handle(container.db, container.notifier, event)
 
     runtime.run(_run())
 

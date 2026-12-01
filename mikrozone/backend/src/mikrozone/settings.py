@@ -74,6 +74,14 @@ class Settings(BaseSettings):
     router_gateway: Literal["fake", "api_ssl"] = "fake"
     router_network_enabled: bool = False
 
+    # --- Telegram (bot d'administration, Aiogram 3) ---------------------------------------------
+    # Le jeton ne vit que dans le gestionnaire de secrets du serveur (jamais dans le dépôt).
+    telegram_bot_token: SecretStr | None = None
+    telegram_bot_username: str | None = None  # sans « @ » ; lu par getMe si absent
+    telegram_webhook_secret: SecretStr | None = None
+    telegram_rate_limit_per_minute: int = Field(default=30, ge=1)
+    public_base_url: str | None = None  # URL HTTPS de l'API (mode webhook)
+
     # --- Outbox ----------------------------------------------------------------------------------
     outbox_batch_size: int = Field(default=100, ge=1, le=1000)
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)

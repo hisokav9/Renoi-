@@ -15,6 +15,8 @@ dependencies = [
     "celery[redis]>=5.4",
     "structlog>=24.4",
     "cryptography>=44",
+    "aiogram>=3.15",
+    "httpx>=0.28",
 ]
 
 [dependency-groups]
@@ -22,7 +24,6 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "pytest-cov>=6.0",
-    "httpx>=0.28",
     "ruff>=0.8",
     "mypy>=1.13",
     "import-linter>=2.1",
@@ -54,6 +55,9 @@ ignore = [
 # validation de la transaction, en sortie du bloc « async with db.tenant(...) ».
 "tests/integration/**" = ["S101", "S105", "S106", "S311", "PLR2004", "PLR0917", "PT012"]
 "migrations/**" = ["E501"]
+# Paramètre « timeout » imposé par l'interface BaseSession d'Aiogram.
+"src/mikrozone/bot/session.py" = ["ASYNC109"]
+"tests/integration/test_bot.py" = ["ASYNC109"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -99,6 +103,7 @@ name = "Couches de MikroZone"
 type = "layers"
 layers = [
     "mikrozone.api | mikrozone.worker",
+    "mikrozone.bot",
     "mikrozone.modules.resellers",
     "mikrozone.modules.network | mikrozone.modules.ledger",
     "mikrozone.modules.organizations | mikrozone.mikrotik",
@@ -113,6 +118,20 @@ name = "Le socle ne dépend d'aucun module métier ni d'aucun adaptateur d'entr�
 type = "forbidden"
 source_modules = ["mikrozone.core", "mikrozone.infra", "mikrozone.tenancy"]
 forbidden_modules = ["mikrozone.modules", "mikrozone.api", "mikrozone.worker", "mikrozone.mikrotik"]
+
+[[tool.importlinter.contracts]]
+name = "Le bot n'accède aux données que par les services (jamais par les modèles)"
+type = "forbidden"
+# Les services importent leurs modèles : seule une importation directe par le bot est interdite.
+allow_indirect_imports = true
+source_modules = ["mikrozone.bot"]
+forbidden_modules = [
+    "mikrozone.modules.ledger.models",
+    "mikrozone.modules.resellers.models",
+    "mikrozone.modules.organizations.models",
+    "mikrozone.modules.network.models",
+    "mikrozone.modules.audit.models",
+]
 
 [[tool.importlinter.contracts]]
 name = "La passerelle RouterOS ne connaît pas les modules métier"

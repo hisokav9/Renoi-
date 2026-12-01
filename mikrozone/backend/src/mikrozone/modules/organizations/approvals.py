@@ -77,7 +77,7 @@ async def request_approval(
         ctx.organization_id,
         "approval.requested",
         ("approval_request", request.id),
-        {"action": action},
+        {"action": action, "requested_by": str(ctx.member_id)},
     )
     return request
 
@@ -201,3 +201,37 @@ async def ensure_double_validation(
         reason=reason,
     )
     return ApprovalOutcome("pending", request.id)
+
+
+async def get_approval(
+    session: AsyncSession, ctx: ActorContext, approval_id: uuid.UUID
+) -> ApprovalRequest:
+    request = (
+        await ctx.bind(session).execute(
+            select(ApprovalRequest).where(ApprovalRequest.id == approval_id)
+        )
+    ).scalar_one_or_none()
+    if request is None:
+        raise ApprovalError("Demande introuvable")
+    return request
+
+
+async def pending_approvals(session: AsyncSession, ctx: ActorContext) -> list[ApprovalRequest]:
+    """Demandes que l'acteur peut décider : en attente, non expirées, pas les siennes."""
+    rows = (
+        await ctx.bind(session).execute(
+            select(ApprovalRequest)
+            .where(
+                ApprovalRequest.status == "pending",
+                ApprovalRequest.expires_at > datetime.now(UTC),
+            )
+            .order_by(ApprovalRequest.created_at)
+        )
+    ).scalars()
+    return [
+        r
+        for r in rows
+        if r.requested_by != ctx.member_id
+        and r.action in APPROVAL_PERMISSIONS
+        and ctx.has(APPROVAL_PERMISSIONS[r.action])
+    ]
