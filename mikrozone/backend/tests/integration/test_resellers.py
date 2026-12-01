@@ -19,6 +19,8 @@ from mikrozone.core.errors import (
 )
 from mikrozone.infra.db import Database
 from mikrozone.infra.outbox import InMemoryDispatcher, OutboxRelay
+from mikrozone.infra.secrets import SecretVault
+from mikrozone.mikrotik.factory import GatewayFactory
 from mikrozone.modules.audit.models import AuditLog
 from mikrozone.modules.ledger import service as ledger
 from mikrozone.modules.organizations import approvals
@@ -28,7 +30,16 @@ from mikrozone.modules.resellers import service as resellers
 from mikrozone.modules.resellers.service import ResellerAction
 from mikrozone.tenancy import ActorContext, Permission, Role
 from mikrozone.worker import dispatch
-from tests.conftest import Org, ResellerFixture, add_member, add_reseller, credit, new_telegram_id
+from tests.conftest import (
+    Deps,
+    Org,
+    ResellerFixture,
+    add_member,
+    add_reseller,
+    credit,
+    make_settings,
+    new_telegram_id,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -66,7 +77,7 @@ async def _confirmed(
 
 
 async def test_reseller_is_pending_until_telegram_link_then_active(
-    db: Database, org_a: Org
+    db: Database, org_a: Org, vault: SecretVault
 ) -> None:
     owner = await org_a.owner(db)
     async with db.tenant(org_a.id) as session:
@@ -84,8 +95,9 @@ async def test_reseller_is_pending_until_telegram_link_then_active(
         pass
     for event in sink.events:
         if event.topic == "member.joined" and event.organization_id == org_a.id:
-            await dispatch.handle(db, LogNotifier(), event)
-            await dispatch.handle(db, LogNotifier(), event)  # livré deux fois : sans effet de plus
+            deps = Deps(db, LogNotifier(), vault, GatewayFactory(make_settings()))
+            await dispatch.handle(deps, event)
+            await dispatch.handle(deps, event)  # livré deux fois : sans effet de plus
     assert (await _wallet(db, org_a, first.reseller.id)).status == "active"
     assert (await _wallet(db, org_a, second.reseller.id)).status == "pending"
 

@@ -94,8 +94,3 @@ async def pay_reference(
         + texts.CONFIRM_HINT,
         reply_markup=keyboards.confirm(confirmation.id),
     )
-
-
-@routes.message(Command("packages", "buy_lot", "my_vouchers", "my_sales", "my_report"))
-async def coming_soon(message: Message) -> None:
-    await message.answer(texts.COMING_SOON)

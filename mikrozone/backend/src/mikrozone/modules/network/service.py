@@ -159,3 +159,31 @@ async def list_hotspots(session: AsyncSession, ctx: ActorContext) -> list[Hotspo
     if ctx.hotspot_scope is not None:
         stmt = stmt.where(Hotspot.id.in_(ctx.hotspot_scope))
     return list((await ctx.bind(session).execute(stmt)).scalars())
+
+
+async def add_zone(session: AsyncSession, ctx: ActorContext, *, name: str) -> Hotspot:
+    """Raccourci du bot : déclare un routeur et sa zone (serveur Hotspot ``hotspot1``).
+
+    Le routeur reste « en attente d'enrôlement » : tant que sa connexion n'est pas validée
+    (lot 4), les opérations vont au routeur simulé et aucun équipement réel n'est contacté."""
+    name = name.strip()
+    if not 2 <= len(name) <= 60:
+        raise ValueError("Nom de zone : 2 à 60 caractères")
+    router = await register_router(session, ctx, name=name)
+    return await create_hotspot(
+        session,
+        ctx,
+        router_id=router.id,
+        name=name,
+        ros_server_name="hotspot1",
+        ros_profile_name="hsprof1",
+    )
+
+
+async def get_hotspot(session: AsyncSession, ctx: ActorContext, hotspot_id: uuid.UUID) -> Hotspot:
+    hotspot = (
+        await ctx.bind(session).execute(select(Hotspot).where(Hotspot.id == hotspot_id))
+    ).scalar_one_or_none()
+    if hotspot is None or not ctx.may_access_hotspot(hotspot.id):
+        raise NotFoundError("Zone introuvable")
+    return hotspot

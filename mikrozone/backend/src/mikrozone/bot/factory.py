@@ -14,10 +14,11 @@ from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import BotCommand
 from redis.asyncio import Redis
 
-from mikrozone.bot.handlers import common, confirm, manage, reseller
+from mikrozone.bot.handlers import common, confirm, manage, reseller, tickets
 from mikrozone.bot.middlewares import ActorMiddleware, DedupMiddleware, RateLimitMiddleware
 from mikrozone.bot.session import HttpxSession
 from mikrozone.infra.db import Database
+from mikrozone.infra.secrets import SecretVault
 from mikrozone.settings import Settings
 
 COMMANDS = [
@@ -26,6 +27,17 @@ COMMANDS = [
     BotCommand(command="balance", description="Mon solde (revendeur)"),
     BotCommand(command="pay", description="Déclarer un paiement (revendeur)"),
     BotCommand(command="history", description="Mes dernières opérations (revendeur)"),
+    BotCommand(command="packages", description="Forfaits et prix revendeur"),
+    BotCommand(command="buy_lot", description="Acheter un lot de tickets (revendeur)"),
+    BotCommand(command="my_vouchers", description="Mes tickets et PDF (revendeur)"),
+    BotCommand(command="my_sales", description="Déclarer une vente (revendeur)"),
+    BotCommand(command="my_report", description="Mon bilan (revendeur)"),
+    BotCommand(command="zones", description="Zones et forfaits"),
+    BotCommand(command="zone_add", description="Ajouter une zone"),
+    BotCommand(command="offer_add", description="Ajouter un forfait"),
+    BotCommand(command="vouchers", description="Stock de tickets, générer, PDF"),
+    BotCommand(command="sell", description="Vendre un ticket au comptoir"),
+    BotCommand(command="commission_rules", description="Commissions des revendeurs"),
     BotCommand(command="resellers", description="Liste des revendeurs"),
     BotCommand(command="reseller_add", description="Ajouter un revendeur"),
     BotCommand(command="reseller_wallet", description="Portefeuille d'un revendeur"),
@@ -69,6 +81,7 @@ def create_dispatcher(
     dispatcher["redis"] = redis
     dispatcher["settings"] = settings
     dispatcher["bot_username"] = bot_username
+    dispatcher["vault"] = SecretVault.from_settings(settings)
     dispatcher.update.outer_middleware(DedupMiddleware())
     dispatcher.update.outer_middleware(RateLimitMiddleware(settings.telegram_rate_limit_per_minute))
     dispatcher.update.outer_middleware(ActorMiddleware())
@@ -76,6 +89,7 @@ def create_dispatcher(
         common.routes.build(),
         confirm.routes.build(),
         reseller.routes.build(),
+        tickets.routes.build(),  # avant « manage » : choix de revendeur pour une commission
         manage.routes.build(),
         common.fallback.build(),
     )

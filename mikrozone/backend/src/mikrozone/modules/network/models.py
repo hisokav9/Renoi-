@@ -9,10 +9,21 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, UniqueConstraint, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Identity,
+    Index,
+    SmallInteger,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
-from mikrozone.infra.db import Base, Timestamps, UUIDPrimaryKey
+from mikrozone.infra.db import Base, CreatedAt, JsonDict, Timestamps, UUIDPrimaryKey
 
 
 class Router(UUIDPrimaryKey, Timestamps, Base):
@@ -81,3 +92,94 @@ class Hotspot(UUIDPrimaryKey, Timestamps, Base):
     fallback_portal_url: Mapped[str | None]
     checkout_public_id: Mapped[str | None] = mapped_column(unique=True)
     status: Mapped[str] = mapped_column(default="draft", server_default="draft")
+
+
+def _fk(columns: list[str], table: str, *, name: str | None = None) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["organization_id", *columns], [f"{table}.organization_id", f"{table}.id"], name=name
+    )
+
+
+OPERATION_STATUSES = (
+    "pending_confirmation",
+    "queued",
+    "running",
+    "verifying",
+    "succeeded",
+    "failed",
+    "compensating",
+    "rolled_back",
+    "cancelled",
+)
+
+
+class RouterOperation(UUIDPrimaryKey, CreatedAt, Base):
+    """Une action typée sur un routeur, exécutée par le worker (jamais une commande brute)."""
+
+    __tablename__ = "router_operations"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id"),
+        UniqueConstraint("organization_id", "idempotency_key"),
+        _fk(["router_id"], "routers"),
+        _fk(["confirmation_id"], "action_confirmations", name="fk_router_operations_confirmation"),
+        _fk(["requested_by_member_id"], "members", name="fk_router_operations_requested_by"),
+        _fk(["parent_operation_id"], "router_operations", name="fk_router_operations_parent"),
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{s}'" for s in OPERATION_STATUSES) + ")", name="status"
+        ),
+        CheckConstraint(
+            "requested_by_member_id IS NOT NULL OR requested_by_system IS NOT NULL",
+            name="requested_by",
+        ),
+        Index("ix_router_operations_queue", "router_id", "status", "created_at"),
+        # Un seul changement de configuration à la fois par routeur (les lectures restent
+        # parallèles).
+        Index(
+            "uq_router_operations_one_mutation",
+            "router_id",
+            unique=True,
+            postgresql_where=text(
+                "mutating AND status IN ('running', 'verifying', 'compensating')"
+            ),
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID]
+    router_id: Mapped[uuid.UUID]
+    action: Mapped[str]
+    action_version: Mapped[int] = mapped_column(SmallInteger, default=1, server_default=text("1"))
+    mutating: Mapped[bool]
+    params: Mapped[JsonDict]
+    idempotency_key: Mapped[str]
+    status: Mapped[str]
+    confirmation_id: Mapped[uuid.UUID | None]
+    requested_by_member_id: Mapped[uuid.UUID | None]
+    requested_by_system: Mapped[str | None]
+    attempts: Mapped[int] = mapped_column(SmallInteger, default=0, server_default=text("0"))
+    max_attempts: Mapped[int] = mapped_column(SmallInteger, default=5, server_default=text("5"))
+    lease_owner: Mapped[str | None]
+    lease_expires_at: Mapped[datetime | None]
+    not_before: Mapped[datetime | None]
+    result: Mapped[JsonDict | None]
+    error_code: Mapped[str | None]
+    error_detail: Mapped[str | None]
+    parent_operation_id: Mapped[uuid.UUID | None]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+
+class RouterOperationEvent(Base):
+    """Journal d'exécution d'une opération (ajout seul)."""
+
+    __tablename__ = "router_operation_events"
+    __table_args__ = (
+        _fk(["operation_id"], "router_operations", name="fk_router_operation_events_operation"),
+        Index("ix_router_operation_events_op", "operation_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    organization_id: Mapped[uuid.UUID]
+    operation_id: Mapped[uuid.UUID]
+    kind: Mapped[str]
+    data: Mapped[JsonDict] = mapped_column(default=dict, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

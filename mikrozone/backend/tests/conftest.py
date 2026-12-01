@@ -218,3 +218,105 @@ async def credit(db: Database, org: Org, reseller_id: uuid.UUID, amount_minor: i
             session, owner, topup.id, confirmation_id=confirmation.id
         )
     assert outcome.status == "approved"
+
+
+# --------------------------------------------------------------- lot 3 : tickets
+
+
+@dataclass
+class Deps:
+    """Dépendances d'un worker de test (mêmes champs que le conteneur)."""
+
+    db: Database
+    notifier: Any
+    vault: SecretVault
+    gateways: Any
+
+
+async def drain(deps: Deps, organization_id: uuid.UUID, *, rounds: int = 20) -> list[str]:
+    """Publie puis traite les événements de l'organisation, comme le worker, jusqu'à
+    épuisement (les consommateurs en produisent d'autres). Renvoie les sujets traités."""
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from mikrozone.infra.outbox import Event, OutboxEvent  # noqa: PLC0415
+    from mikrozone.worker import dispatch  # noqa: PLC0415
+
+    topics: list[str] = []
+    for _ in range(rounds):
+        async with deps.db.system() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(OutboxEvent)
+                        .where(
+                            OutboxEvent.organization_id == organization_id,
+                            OutboxEvent.published_at.is_(None),
+                        )
+                        .order_by(OutboxEvent.id)
+                        .with_for_update()
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            events = []
+            for row in rows:
+                row.published_at = row.created_at
+                events.append(
+                    Event(
+                        row.id,
+                        row.organization_id,
+                        row.topic,
+                        row.aggregate_type,
+                        row.aggregate_id,
+                        dict(row.payload),
+                        row.created_at,
+                    )
+                )
+        if not events:
+            break
+        for event in events:
+            await dispatch.handle(deps, event)
+            topics.append(event.topic)
+    return topics
+
+
+@dataclass(frozen=True)
+class Zone:
+    hotspot_id: uuid.UUID
+    router_id: uuid.UUID
+    offer_id: uuid.UUID
+
+
+async def add_zone(
+    db: Database,
+    org: Org,
+    *,
+    name: str = "Quartier Plateau",
+    price_minor: int = 200,
+    uptime_limit_s: int = 3600,
+    wholesale_minor: int | None = 150,
+    retail_minor: int = 200,
+) -> Zone:
+    """Zone + forfait (+ grille revendeur générale si ``wholesale_minor``)."""
+    from mikrozone.modules.hotspot import service as hotspot  # noqa: PLC0415
+    from mikrozone.modules.network import service as network  # noqa: PLC0415
+    from mikrozone.modules.resellers import prices  # noqa: PLC0415
+
+    owner = await org.owner(db)
+    async with db.tenant(org.id) as session:
+        zone = await network.add_zone(session, owner, name=f"{name} {secrets.token_hex(2)}")
+        offer = await hotspot.create_offer(
+            session,
+            owner,
+            hotspot_id=zone.id,
+            name="1 heure",
+            price_minor=price_minor,
+            uptime_limit_s=uptime_limit_s,
+            rate_limit="1M/2M",
+        )
+        if wholesale_minor is not None:
+            await prices.set_price(
+                session, owner, offer.id, wholesale_minor=wholesale_minor, retail_minor=retail_minor
+            )
+    return Zone(zone.id, zone.router_id, offer.id)

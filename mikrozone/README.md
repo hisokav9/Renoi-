@@ -11,7 +11,8 @@ revendeurs, paiements, administration par Telegram. Marché initial : Niger.
 | Lot 0 — Fondations | Livré | [docs/v2/lots/lot-0.md](docs/v2/lots/lot-0.md) |
 | Lot 1 — Grand livre et revendeurs | Livré | [docs/v2/lots/lot-1.md](docs/v2/lots/lot-1.md) |
 | Lot 2 — Bot Telegram (@Mikrozonebot) | Livré, en démonstration | [docs/v2/lots/lot-2.md](docs/v2/lots/lot-2.md) |
-| Lot 3 — Tickets, ventes, commissions | Prochain | — |
+| Lot 3 — Tickets, ventes, commissions | Livré, en démonstration | [docs/v2/lots/lot-3.md](docs/v2/lots/lot-3.md) |
+| Lot 4 — Connexion des routeurs | Prochain (après accord écrit) | — |
 
 ## Architecture V2
 
@@ -52,6 +53,10 @@ scripts/test-services.sh stop
 
 Pile complète avec Docker : `docker compose up --build` depuis `mikrozone/`. Aucun routeur réel
 n'est contacté : faux routeur par défaut, et `MZ_ROUTER_NETWORK_ENABLED=false`.
+
+Worker (opérations routeur, notifications) : `uv run celery -A mikrozone.worker.main worker -B
+-Q default --concurrency 1`. Avec le routeur simulé, gardez un seul processus de travail : son
+état vit en mémoire.
 
 ### Bot Telegram
 

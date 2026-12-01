@@ -36,11 +36,14 @@ from mikrozone.bot.factory import TelegramRuntime, create_bot, create_dispatcher
 from mikrozone.bot.session import HttpxSession
 from mikrozone.infra.db import Database
 from mikrozone.infra.outbox import Event, OutboxEvent
+from mikrozone.infra.secrets import SecretVault
 from mikrozone.main import create_app
+from mikrozone.mikrotik.factory import GatewayFactory
+from mikrozone.mikrotik.fake import FakeRouterGateway
 from mikrozone.modules.organizations import service as organizations
 from mikrozone.modules.resellers import service as resellers
 from mikrozone.tenancy import Permission, Role
-from tests.conftest import REDIS_URL, make_settings, new_slug, new_telegram_id
+from tests.conftest import REDIS_URL, Deps, drain, make_settings, new_slug, new_telegram_id
 
 pytestmark = pytest.mark.integration
 
@@ -105,11 +108,17 @@ class FakeTelegram(BaseSession):
 @dataclass
 class FakeNotifier:
     sent: list[tuple[int, str, InlineKeyboardMarkup | None]] = field(default_factory=list)
+    documents: list[tuple[int, str, bytes]] = field(default_factory=list)
 
     async def send(
         self, chat_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
     ) -> None:
         self.sent.append((chat_id, text, keyboard))
+
+    async def send_document(
+        self, chat_id: int, filename: str, content: bytes, caption: str | None = None
+    ) -> None:
+        self.documents.append((chat_id, filename, content))
 
     def to(self, chat_id: int) -> list[Sent]:
         return [Sent(c, t, k) for c, t, k in self.sent if c == chat_id]
@@ -124,6 +133,11 @@ class Telegram:
         for call in self.fake.calls[start:]:
             if call.__api_method__ in ("sendMessage", "editMessageText"):
                 out.append(Sent(getattr(call, "chat_id", 0) or 0, call.text, call.reply_markup))  # type: ignore[attr-defined]
+            elif call.__api_method__ == "sendDocument":
+                # Les fichiers de codes partent toujours en contenu protégé.
+                assert call.protect_content is True  # type: ignore[attr-defined]
+                name = call.document.filename  # type: ignore[attr-defined]
+                out.append(Sent(call.chat_id, f"📎 {name}", None))  # type: ignore[attr-defined]
         return out
 
     def _user(self, user_id: int) -> User:
@@ -545,4 +559,142 @@ async def test_wallet_list_and_cancel_from_telegram(db: Database, tg: Telegram) 
     assert "Opération annulée" in (await tg.say(owner_tg, "/cancel"))[0].text
     assert "Je n'ai pas compris" in (await tg.say(owner_tg, "Cabine fantôme"))[0].text
     assert "Aucune validation" in (await tg.say(owner_tg, "/approvals"))[0].text
-    assert "prochaine étape" in (await tg.say(owner_tg, "/commission_rules"))[0].text
+    assert "Aucune règle" in (await tg.say(owner_tg, "/commission_rules"))[0].text
+
+
+# ----------------------------------------------------------- lot 3 : tickets, ventes
+
+
+def _worker(db: Database, fake_router: FakeRouterGateway) -> tuple[Deps, FakeNotifier]:
+    notifier = FakeNotifier()
+    vault = SecretVault.from_settings(_bot_settings())
+    return Deps(db, notifier, vault, GatewayFactory(make_settings(), fake=fake_router)), notifier
+
+
+async def test_owner_sets_up_a_zone_sells_at_the_counter(db: Database, tg: Telegram) -> None:
+    org_id, owner_tg = await _owner(db, tg)
+    router = FakeRouterGateway()
+    deps, notifier = _worker(db, router)
+
+    assert (
+        "Zone « Quartier Plateau » créée"
+        in (await tg.say(owner_tg, "/zone_add") and await tg.say(owner_tg, "Quartier Plateau"))[
+            0
+        ].text
+    )
+    await tg.say(owner_tg, "/offer_add")
+    await tg.say(owner_tg, "1 heure")
+    await tg.say(owner_tg, "200")
+    assert "Durée non comprise" in (await tg.say(owner_tg, "une heure"))[0].text
+    await tg.say(owner_tg, "1h")
+    assert "Débit non compris" in (await tg.say(owner_tg, "rapide"))[0].text
+    await tg.say(owner_tg, "2M")
+    assert "Prix de gros invalide" in (await tg.say(owner_tg, "300"))[0].text
+    recap = (await tg.say(owner_tg, "150"))[0]
+    assert "1 heure" in recap.text
+    assert F(200) in recap.text
+    assert F(150) in recap.text
+    done = await tg.click(owner_tg, recap.button("Confirmer"))
+    assert "Forfait « 1 heure » créé" in done[-1].text
+    assert "1 h de connexion, débit 2M" in (await tg.say(owner_tg, "/zones"))[0].text
+
+    # Lot de stock : récapitulatif, confirmation, installation par le worker, PDF.
+    menu = (await tg.say(owner_tg, "/vouchers"))[0]
+    pick = (await tg.click(owner_tg, menu.button("Générer un lot")))[-1]
+    await tg.click(owner_tg, pick.button("1 heure"))
+    recap = (await tg.say(owner_tg, "5"))[0]
+    assert "Lot de 5 tickets" in recap.text
+    started = await tg.click(owner_tg, recap.button("Confirmer"))
+    assert "en cours d'installation" in started[-1].text
+    await drain(deps, org_id)
+    assert [c for c, _, _ in notifier.documents] == [owner_tg]
+    assert any("Lot prêt : 5 tickets" in s.text for s in notifier.to(owner_tg))
+    menu = (await tg.say(owner_tg, "/vouchers"))[0]
+    assert "<b>5</b>" in menu.text
+    pdf = await tg.click(owner_tg, menu.button("(A4)"))
+    assert pdf[-1].text.startswith("📎 tickets-")
+
+    # Vente au comptoir : le code remis au client existe sur le routeur.
+    pick = (await tg.say(owner_tg, "/sell"))[0]
+    recap = (await tg.click(owner_tg, pick.button("1 heure")))[-1]
+    assert "Encaissé : <b>" + F(200) in recap.text
+    sold = (await tg.click(owner_tg, recap.button("Confirmer")))[-1].text
+    code = re.search(r"<code>([A-Z0-9]{8})</code>", sold)
+    assert code is not None, sold
+    [users] = [state.users for state in router._routers.values()]
+    assert code.group(1) in users
+
+
+async def _zone_and_funded_reseller(
+    db: Database, tg: Telegram
+) -> tuple[uuid.UUID, int, int, FakeRouterGateway, Deps, FakeNotifier]:
+    """Zone « Marché Katako », forfait « Journée » (500, gros 400), revendeur crédité de 5 000."""
+    org_id, owner_tg = await _owner(db, tg)
+    router = FakeRouterGateway()
+    deps, notifier = _worker(db, router)
+    await tg.say(owner_tg, "/zone_add")
+    await tg.say(owner_tg, "Marché Katako")
+    for answer in ("/offer_add", "Journée", "500", "24h", "non"):
+        await tg.say(owner_tg, answer)
+    recap = (await tg.say(owner_tg, "400"))[0]
+    await tg.click(owner_tg, recap.button("Confirmer"))
+    reseller_tg = await _new_reseller(tg, owner_tg)
+    pick = (await tg.say(owner_tg, "/reseller_topup"))[0]
+    await tg.click(owner_tg, pick.button("R-0001"))
+    await tg.say(owner_tg, "5000")
+    recap = (await tg.say(owner_tg, "RECU-42"))[0]
+    await tg.click(owner_tg, recap.button("Confirmer"))
+    return org_id, owner_tg, reseller_tg, router, deps, notifier
+
+
+async def test_reseller_buys_a_lot_and_declares_a_sale(db: Database, tg: Telegram) -> None:
+    org_id, owner_tg, reseller_tg, router, deps, notifier = await _zone_and_funded_reseller(db, tg)
+    catalogue = (await tg.say(reseller_tg, "/packages"))[0].text
+    assert "vous payez " + F(400) in catalogue
+    assert "prix conseillé " + F(500) in catalogue
+    pick = (await tg.say(reseller_tg, "/buy_lot"))[0]
+    await tg.click(reseller_tg, pick.button("Journée"))
+    assert "Solde insuffisant" in (await tg.say(reseller_tg, "20"))[0].text
+    await tg.click(reseller_tg, pick.button("Journée"))
+    recap = (await tg.say(reseller_tg, "10"))[0]
+    assert "Total : <b>" + F(4000) in recap.text
+    bought = (await tg.click(reseller_tg, recap.button("Confirmer")))[-1].text
+    assert F(4000) + " bloqués" in bought
+    await drain(deps, org_id)
+    assert [c for c, _, _ in notifier.documents] == [reseller_tg]
+    mine = (await tg.say(reseller_tg, "/my_vouchers"))[0]
+    assert "Journée : 10 disponibles" in mine.text
+    assert (await tg.click(reseller_tg, mine.button("(A4)")))[-1].text.startswith("📎")
+    assert "Solde : <b>" + F(1000) in (await tg.say(reseller_tg, "/balance"))[0].text
+
+    # Commission de 10 % pour tous, puis vente déclarée par le revendeur.
+    rules = (await tg.say(owner_tg, "/commission_rules"))[0]
+    await tg.click(owner_tg, rules.button("Pour tous"))
+    assert "Valeur non comprise" in (await tg.say(owner_tg, "beaucoup"))[0].text
+    recap = (await tg.say(owner_tg, "10%"))[0]
+    assert "10 % du prix de vente" in recap.text
+    await tg.click(owner_tg, recap.button("Confirmer"))
+    assert "Tous les revendeurs : 10 %" in (await tg.say(owner_tg, "/commission_rules"))[0].text
+
+    code = next(iter(next(iter(router._routers.values())).users))
+    menu = (await tg.say(reseller_tg, "/my_sales"))[0]
+    await tg.click(reseller_tg, menu.button("Déclarer une vente"))
+    recap = (await tg.say(reseller_tg, code.lower()))[0]
+    assert "Prix de vente : " + F(500) in recap.text
+    done = (await tg.click(reseller_tg, recap.button("Confirmer")))[-1].text
+    assert "Vente enregistrée" in done
+    assert "Commission ajoutée à votre solde : " + F(50) in done
+    report = (await tg.say(reseller_tg, "/my_report"))[0].text
+    assert "Journée : 9 disponibles, 1 vendus" in report
+    assert "Ventes déclarées : 1" in report
+    assert "Solde : <b>" + F(1050) in report
+    menu = (await tg.say(reseller_tg, "/my_sales"))[0]
+    await tg.click(reseller_tg, menu.button("Déclarer une vente"))
+    assert "déjà déclaré" in (await tg.say(reseller_tg, code))[0].text
+
+    # Chacun ses commandes : le revendeur ne vend pas au comptoir ni ne génère de stock.
+    assert "⛔" in (await tg.say(reseller_tg, "/sell"))[0].text
+    assert "⛔" in (await tg.say(reseller_tg, "/vouchers"))[0].text
+    assert "⛔" in (await tg.say(reseller_tg, "/offer_add"))[0].text
+    assert "⛔" in (await tg.say(owner_tg, "/buy_lot"))[0].text
+    assert "réservée aux revendeurs" in (await tg.say(owner_tg, "/my_vouchers"))[0].text

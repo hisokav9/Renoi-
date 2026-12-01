@@ -168,7 +168,8 @@ précédent.
 
 > **Ordre révisé (décision du client, 30 novembre 2026)** : le bot Telegram passe juste après
 > le lot 1 et devient le lot 2 ; les tickets, ventes et commissions deviennent le lot 3. Les
-> lots 0 et 1 sont livrés : [lots/lot-0.md](lots/lot-0.md), [lots/lot-1.md](lots/lot-1.md).
+> lots 0 à 3 sont livrés : [lots/lot-0.md](lots/lot-0.md), [lots/lot-1.md](lots/lot-1.md),
+> [lots/lot-2.md](lots/lot-2.md), [lots/lot-3.md](lots/lot-3.md).
 
 | Lot | Contenu | Critère de sortie |
 |---|---|---|

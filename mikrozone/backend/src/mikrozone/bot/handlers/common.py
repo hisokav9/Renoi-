@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from aiogram import F
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, ErrorEvent, Message
 from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from mikrozone.bot import keyboards, texts
 from mikrozone.bot.middlewares import ACTIVE_ORG_TTL, active_org_key
@@ -16,6 +19,7 @@ from mikrozone.bot.routing import Routes
 from mikrozone.core.errors import AppError
 from mikrozone.core.logging import get_logger
 from mikrozone.infra.db import Database
+from mikrozone.infra.secrets import SecretVault
 from mikrozone.modules.organizations import service as organizations
 from mikrozone.modules.resellers import service as resellers
 from mikrozone.tenancy import ActorContext
@@ -123,7 +127,7 @@ async def org_picked(
 async def on_error(event: ErrorEvent) -> bool:
     """Toute erreur devient un message clair ; les erreurs imprévues sont journalisées."""
     exc = event.exception
-    if not isinstance(exc, AppError):
+    if not isinstance(exc, AppError | ValueError):
         log.exception("bot_unhandled_error", exc_info=exc)
     text = texts.error(exc)
     update = event.update
@@ -143,6 +147,12 @@ fallback = Routes("fallback")
 @fallback.message(F.text)
 async def unknown(message: Message, actor: ActorContext | None) -> None:
     await message.answer("Je n'ai pas compris. " + ("Tapez /help." if actor else texts.NOT_LINKED))
+
+
+# Exécute une action confirmée : (session, acteur, confirmation, contenu, coffre) → réponse.
+Executor = Callable[
+    [AsyncSession, ActorContext, uuid.UUID, dict[str, Any], SecretVault], Awaitable[str]
+]
 
 
 def parse_uuid(value: str) -> uuid.UUID | None:

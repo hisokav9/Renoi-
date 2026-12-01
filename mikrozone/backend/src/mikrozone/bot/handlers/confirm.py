@@ -8,7 +8,6 @@ ce qui est exécuté est exactement ce qui a été affiché.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram.fsm.context import FSMContext
@@ -16,13 +15,15 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mikrozone.bot import texts
-from mikrozone.bot.handlers.common import parse_uuid
+from mikrozone.bot.handlers import tickets
+from mikrozone.bot.handlers.common import Executor, parse_uuid
 from mikrozone.bot.handlers.manage import APPROVE_ACTION
 from mikrozone.bot.handlers.reseller import DECLARE_ACTION
 from mikrozone.bot.keyboards import ConfirmCb
 from mikrozone.bot.routing import Routes
 from mikrozone.core.errors import ConfirmationError
 from mikrozone.infra.db import Database
+from mikrozone.infra.secrets import SecretVault
 from mikrozone.modules.organizations import approvals, confirmations
 from mikrozone.modules.resellers import service as resellers
 from mikrozone.modules.resellers.service import ResellerAction
@@ -30,17 +31,19 @@ from mikrozone.tenancy import ActorContext
 
 routes = Routes("confirm", require_actor=True)
 
-Executor = Callable[[AsyncSession, ActorContext, uuid.UUID, dict[str, Any]], Awaitable[str]]
 
-
-async def _suspend(s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any]) -> str:
+async def _suspend(
+    s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any], _v: SecretVault
+) -> str:
     reseller = await resellers.suspend(
         s, a, uuid.UUID(p["reseller_id"]), reason=p["reason"], confirmation_id=cid
     )
     return f"⏸ {texts.esc(reseller.code)} est suspendu."
 
 
-async def _credit(s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any]) -> str:
+async def _credit(
+    s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any], _v: SecretVault
+) -> str:
     outcome = await resellers.set_credit_limit(
         s, a, uuid.UUID(p["reseller_id"]), limit_minor=p["limit_minor"], confirmation_id=cid
     )
@@ -50,7 +53,7 @@ async def _credit(s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str,
 
 
 async def _approve_topup(
-    s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any]
+    s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any], _v: SecretVault
 ) -> str:
     result = await resellers.approve_topup(s, a, uuid.UUID(p["topup_id"]), confirmation_id=cid)
     if result.status == "awaiting_second_approval":
@@ -62,7 +65,9 @@ async def _approve_topup(
     )
 
 
-async def _declare(s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any]) -> str:
+async def _declare(
+    s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any], _v: SecretVault
+) -> str:
     await confirmations.consume_confirmation(s, a, cid, DECLARE_ACTION, p)
     await resellers.declare_topup(
         s,
@@ -76,7 +81,9 @@ async def _declare(s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str
     return "📨 Déclaration envoyée. Vous serez prévenu dès sa validation."
 
 
-async def _approval(s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any]) -> str:
+async def _approval(
+    s: AsyncSession, a: ActorContext, cid: uuid.UUID, p: dict[str, Any], _v: SecretVault
+) -> str:
     await confirmations.consume_confirmation(s, a, cid, APPROVE_ACTION, p)
     approval_id = uuid.UUID(p["approval_id"])
     request = await approvals.decide_approval(s, a, approval_id, approve=True)
@@ -96,16 +103,19 @@ EXECUTORS: dict[str, Executor] = {
     ResellerAction.TOPUP_APPROVE.value: _approve_topup,
     DECLARE_ACTION: _declare,
     APPROVE_ACTION: _approval,
+    **tickets.EXECUTORS,
 }
 
 
 @routes.callback_query(ConfirmCb.filter())
 async def on_confirm(
     callback: CallbackQuery,
+    *,
     callback_data: ConfirmCb,
     state: FSMContext,
     db: Database,
     actor: ActorContext,
+    vault: SecretVault,
 ) -> None:
     confirmation_id = parse_uuid(callback_data.cid)
     if confirmation_id is None:
@@ -127,7 +137,7 @@ async def on_confirm(
             executor = EXECUTORS.get(pending.action)
             if executor is None:
                 raise ConfirmationError("Action inconnue")
-            result = await executor(session, actor, confirmation_id, dict(pending.payload))
+            result = await executor(session, actor, confirmation_id, dict(pending.payload), vault)
         await state.clear()
     await callback.answer()
     if isinstance(callback.message, Message):

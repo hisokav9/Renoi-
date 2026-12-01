@@ -31,6 +31,7 @@ from mikrozone.infra.db import Base, session_tenant
 from mikrozone.settings import Settings
 
 _NONCE_BYTES = 12
+_SEAL_VERSION = 1
 
 
 class SecretPurpose(StrEnum):
@@ -154,6 +155,44 @@ class SecretVault:
         secret.rotated_at = datetime.now(UTC)
         await session.flush()
         return True
+
+    @staticmethod
+    def _seal_aad(organization_id: uuid.UUID, domain: str, record_id: uuid.UUID) -> bytes:
+        return f"mz-seal|{domain}|{organization_id}|{record_id}".encode()
+
+    def seal(
+        self, organization_id: uuid.UUID, domain: str, record_id: uuid.UUID, plaintext: bytes
+    ) -> bytes:
+        """Chiffre une petite valeur stockée dans la ligne qui la porte (ex. code de ticket).
+
+        Format : version (1 octet) | longueur de l'identifiant de clé (1) | identifiant | nonce
+        (12) | chiffré. Lié à l'organisation, au domaine et à la ligne (AAD)."""
+        key_id = self._active.encode()
+        nonce = os.urandom(_NONCE_BYTES)
+        sealed = AESGCM(self._keyring[self._active]).encrypt(
+            nonce, plaintext, self._seal_aad(organization_id, domain, record_id)
+        )
+        return bytes([_SEAL_VERSION, len(key_id)]) + key_id + nonce + sealed
+
+    def open_sealed(
+        self, organization_id: uuid.UUID, domain: str, record_id: uuid.UUID, sealed: bytes
+    ) -> bytes:
+        try:
+            version, size = sealed[0], sealed[1]
+            key_id = sealed[2 : 2 + size].decode()
+            nonce = sealed[2 + size : 2 + size + _NONCE_BYTES]
+            body = sealed[2 + size + _NONCE_BYTES :]
+        except (IndexError, UnicodeDecodeError) as exc:
+            raise SecretIntegrityError("Chiffré illisible") from exc
+        key = self._keyring.get(key_id)
+        if version != _SEAL_VERSION or key is None:
+            raise SecretIntegrityError("Version ou clé de chiffrement inconnue")
+        try:
+            return AESGCM(key).decrypt(
+                nonce, body, self._seal_aad(organization_id, domain, record_id)
+            )
+        except InvalidTag as exc:
+            raise SecretIntegrityError("Chiffré altéré ou déplacé") from exc
 
     def fingerprint(self, organization_id: uuid.UUID, domain: str, value: str) -> bytes:
         """Empreinte HMAC-SHA256 stable, propre à l'organisation et au domaine (ex. ``voucher``)."""

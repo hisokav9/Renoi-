@@ -13,7 +13,7 @@ from mikrozone.core.logging import configure_logging, get_logger
 from mikrozone.infra.outbox import Event, OutboxEvent, OutboxRelay
 from mikrozone.modules.ledger import service as ledger
 from mikrozone.settings import get_settings
-from mikrozone.worker import dispatch, runtime
+from mikrozone.worker import consumers, dispatch, runtime
 
 settings = get_settings()
 log = get_logger(__name__)
@@ -34,6 +34,8 @@ app.conf.update(
             "schedule": settings.outbox_relay_interval_seconds,
         },
         "ledger-drift": {"task": "mikrozone.ledger.check_drift", "schedule": 3600.0},
+        # Nouveaux essais des opérations routeur (routeur injoignable, worker arrêté).
+        "router-run-due": {"task": "mikrozone.router.run_due", "schedule": 20.0},
     },
     broker_transport_options={"visibility_timeout": 4 * 3600},
 )
@@ -64,8 +66,7 @@ def handle_event(event_id: int, topic: str) -> None:
                 payload=row.payload,
                 created_at=row.created_at,
             )
-        container = runtime.container()
-        await dispatch.handle(container.db, container.notifier, event)
+        await dispatch.handle(runtime.container(), event)
 
     runtime.run(_run())
 
@@ -82,3 +83,9 @@ def check_ledger_drift() -> int:
     if drifted:
         log.error("ledger_drift_detected", accounts=drifted)
     return drifted
+
+
+@app.task(name="mikrozone.router.run_due")
+def run_due_router_operations() -> int:
+    c = runtime.container()
+    return runtime.run(consumers.operation_runner(c.db, c.gateways, c.vault).run_due())

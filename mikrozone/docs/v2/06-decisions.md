@@ -171,11 +171,23 @@ de toutes les décisions : **proposée** (en attente de validation).
 | Q10 | Identifiants en UUID ou en entiers | **Sans objet** : pas de code existant | UUID v7 (lot 0) |
 | — | Ordre des lots | **Bot Telegram juste après le lot 1** | Le bot devient le lot 2 (voir [00-rapport.md §10](00-rapport.md#10-prochaines-étapes)) |
 
+### Choix de l'équipe pour le lot 3 (1er décembre 2026, modifiables)
+
+| Sujet | Choix | Où |
+|---|---|---|
+| Q1 — déclencheur des commissions | Proposition par défaut appliquée : **vente déclarée** ; règles « à l'activation » possibles, effectives quand les sessions seront lues (lot 5) | `resellers/commissions.py` |
+| Zones d'un revendeur | Aucune zone attribuée = toutes les zones ; une liste attribuée restreint | `vouchers/service.py` |
+| Prix revendeur | Obligatoire pour vendre un forfait en lot ; grille générale + grille propre à un revendeur, datées | `resellers/prices.py` |
+| Codes de tickets | 8 caractères, alphabet de 31 sans ambiguïté (≈ 39,6 bits) ; identifiant = mot de passe | `vouchers/codes.py` |
+| Durée d'un forfait | Temps de connexion (`limit-uptime`, appliqué par le routeur) ; validité calendaire au lot 5 | `hotspot/service.py` |
+| Échec d'installation d'un lot | 5 essais (30 s → 4 min), puis tickets révoqués et montant rendu | `network/operations.py` |
+| Annulation d'une vente déclarée | Refusée si la commission a déjà été dépensée (pas de dette créée implicitement) | `resellers/commissions.py` |
+
 ### Encore ouvertes
 
 | # | Question | Proposition par défaut | Impact technique |
 |---|---|---|---|
-| Q1 | Commission sur vente confirmée ou sur activation ? | Vente confirmée (plus simple à contrôler) ; activation disponible par règle | Événement déclencheur des règles |
+| Q1 | Commission sur vente confirmée ou sur activation ? | Vente confirmée (appliquée au lot 3) ; activation disponible par règle | Événement déclencheur des règles |
 | Q4 | Un même compte Telegram peut-il être revendeur dans deux organisations ? | Oui, avec choix de l'organisation active | Middleware `/org` (déjà possible côté données, lot 0) |
 | Q6 | Durées de conservation des données de session (MAC, IP) | 6 mois, sous réserve d'avis juridique | Purge planifiée |
 | Q7 | Modèle de routeur et version RouterOS du pilote | — | WireGuard, scripts, taille de paquet |

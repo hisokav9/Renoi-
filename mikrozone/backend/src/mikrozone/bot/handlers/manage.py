@@ -368,8 +368,3 @@ async def approval_decision(
         f"{texts.esc(request.reason)}\n{extra}\n{texts.CONFIRM_HINT}",
         reply_markup=keyboards.confirm(confirmation.id),
     )
-
-
-@routes.message(Command("commission_rules"))
-async def commission_rules(message: Message) -> None:
-    await message.answer(texts.COMING_SOON)

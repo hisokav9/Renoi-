@@ -94,3 +94,74 @@ def approval_decision(approval_id: uuid.UUID) -> InlineKeyboardMarkup:
         ],
         per_row=2,
     )
+
+
+# ------------------------------------------------------------------ lot 3 : tickets
+
+
+class ZonePick(CallbackData, prefix="zp"):
+    purpose: str  # offer
+    hid: str
+
+
+class OfferPick(CallbackData, prefix="op"):
+    purpose: str  # buy, stock, sell
+    oid: str
+
+
+class BatchPdf(CallbackData, prefix="bp"):
+    bid: str
+    fmt: str  # a4, 58
+
+
+class TicketMenu(CallbackData, prefix="tm"):
+    op: str  # stock, declare, rule_all, rule_one
+
+
+def zones(purpose: str, choices: Iterable[tuple[uuid.UUID, str]]) -> InlineKeyboardMarkup:
+    return _rows(
+        InlineKeyboardButton(text=name, callback_data=ZonePick(purpose=purpose, hid=str(h)).pack())
+        for h, name in choices
+    )
+
+
+def offers(purpose: str, choices: Iterable[tuple[uuid.UUID, str]]) -> InlineKeyboardMarkup:
+    return _rows(
+        InlineKeyboardButton(
+            text=label, callback_data=OfferPick(purpose=purpose, oid=str(o)).pack()
+        )
+        for o, label in choices
+    )
+
+
+def batch_pdfs(batches: Iterable[tuple[uuid.UUID, str]]) -> InlineKeyboardMarkup:
+    rows = []
+    for batch_id, label in batches:
+        bid = str(batch_id)
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"📄 {label} (A4)", callback_data=BatchPdf(bid=bid, fmt="a4").pack()
+                ),
+                InlineKeyboardButton(
+                    text="58 mm", callback_data=BatchPdf(bid=bid, fmt="58").pack()
+                ),
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def menu(items: Iterable[tuple[str, str]]) -> InlineKeyboardMarkup:
+    return _rows(
+        InlineKeyboardButton(text=label, callback_data=TicketMenu(op=op).pack())
+        for op, label in items
+    )
+
+
+def with_menu(
+    markup: InlineKeyboardMarkup | None, items: Iterable[tuple[str, str]]
+) -> InlineKeyboardMarkup:
+    extra = menu(items).inline_keyboard
+    return InlineKeyboardMarkup(
+        inline_keyboard=[*(markup.inline_keyboard if markup else []), *extra]
+    )
